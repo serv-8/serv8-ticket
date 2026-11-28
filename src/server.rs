@@ -98,6 +98,7 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
     router
         .route("/v1/health", get(handlers::health))
         .route("/v1/intake/{channel}", post(handlers::intake))
+        .route("/v1/counts/open-demand", get(handlers::count_open_demand))
         .route("/v1/incidents", get(handlers::list_tickets))
         .route("/v1/incidents/{id}", get(handlers::get_ticket))
         .route("/v1/incidents/{id}", patch(handlers::triage_ticket))

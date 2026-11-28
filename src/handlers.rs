@@ -1384,3 +1384,82 @@ pub fn clock_of(row: &store::TicketRow, now: chrono::DateTime<chrono::Utc>) -> C
             .map(|since| (now - since).num_seconds().max(0)),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Count endpoints
+// ---------------------------------------------------------------------------
+
+/// The count a peer service reads before it changes a shared fact.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReferenceCount {
+    /// How many records reference the subject.
+    pub count: u64,
+    /// A bounded sample of the referencing identifiers.
+    ///
+    /// Bounded because its purpose is to let an operator recognise what is
+    /// blocking, not to be a listing endpoint. A service with four hundred open
+    /// tickets needs the number and the first few, not four hundred ids.
+    pub ids: Vec<String>,
+}
+
+/// The query for a count.
+#[derive(Debug, Deserialize)]
+pub struct ReferenceQuery {
+    /// The catalogue item the caller is asking about.
+    pub catalogue_item_id: Uuid,
+}
+
+/// Count the tickets still open against a catalogue item.
+///
+/// Published for the catalogue's retirement guard, which asks the owning service
+/// rather than reading its tables (`DESIGN.md` section 5 of the catalogue's
+/// design). A ticket is open while its state kind is `open` or `pending`: a
+/// pending ticket is not finished, and retiring a service out from under one
+/// leaves a requester waiting for an answer that nobody will give.
+#[utoipa::path(get, path = "/v1/counts/open-demand", tag = "counts",
+    params(("catalogue_item_id" = Uuid, Query, description = "Catalogue item")),
+    responses((status = 200, description = "Open tickets against the item", body = ReferenceCount)),
+    security(("serv8:ticket:ticket:read" = [])))]
+pub async fn count_open_demand(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ReferenceQuery>,
+) -> Result<Json<ReferenceCount>, (StatusCode, String)> {
+    let a =
+        crate::auth::verify_cert_or_token(&state.workload_registry, &state.shell_config, &headers)
+            .await?;
+    let env_id = crate::auth::require_env(&a)?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("serv8:ticket:ticket:read"),
+    )
+    .await?;
+
+    let mut conn = state.pool.acquire().await.map_err(err_db)?;
+    store::set_tenant_context(&mut conn, env_id, &a)
+        .await
+        .map_err(err_db)?;
+
+    // The state kind lives in the tenant-editable vocabulary, so the count
+    // joins it rather than comparing against a hard-coded state name. A tenant
+    // that renames a state still gets a correct answer.
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT t.id::text FROM ticket.tickets t \
+         JOIN ticket.ticket_states s \
+           ON s.env_id = t.env_id AND s.code = t.state \
+         WHERE t.env_id = $1 AND t.item_id = $2 AND s.state_kind <> 'closed' \
+         ORDER BY t.created_at DESC LIMIT 200",
+    )
+    .bind(env_id)
+    .bind(q.catalogue_item_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(err_db)?;
+
+    Ok(Json(ReferenceCount {
+        count: rows.len() as u64,
+        ids: rows.into_iter().take(10).map(|(id,)| id).collect(),
+    }))
+}

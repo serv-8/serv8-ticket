@@ -21,6 +21,7 @@ use utoipa::OpenApi;
     paths(
         crate::handlers::health,
         crate::handlers::intake,
+        crate::handlers::count_open_demand,
         crate::handlers::list_tickets,
         crate::handlers::get_ticket,
         crate::handlers::triage_ticket,
@@ -34,6 +35,7 @@ use utoipa::OpenApi;
         crate::handlers::apply_approval
     ),
     components(schemas(
+        crate::handlers::ReferenceCount,
         crate::handlers::IntakeBody,
         crate::handlers::IntakeResult,
         crate::handlers::TicketView,
@@ -47,6 +49,7 @@ use utoipa::OpenApi;
     )),
     tags(
         (name = "health", description = "Liveness"),
+        (name = "counts", description = "Reference counts other services ask for"),
         (name = "intake", description = "Omnichannel intake"),
         (name = "tickets", description = "The ticket record, its thread and its lifecycle"),
         (name = "gated", description = "Writes behind the autonomy gate"),
