@@ -438,5 +438,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     ticket.tickets, ticket.ticket_messages, ticket.ticket_links,
     ticket.ticket_channels, ticket.ticket_states, ticket.requester_addresses,
     ticket.major_incidents, ticket.request_items,
-    ticket.outbox, ticket.audit_journal
+    ticket.outbox
+    TO serv8_ticket_service;
+
+-- The audit journal is append-only to the service and updatable only for
+-- the relay watermark. No DELETE: an audit trail that can be deleted is
+-- not an audit trail, and the pusher is what marks a row delivered.
+GRANT SELECT, INSERT, UPDATE (pushed, pushed_at) ON ticket.audit_journal
     TO serv8_ticket_service;
