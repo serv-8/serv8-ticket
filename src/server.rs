@@ -56,6 +56,16 @@ pub async fn build_state(core: sentin8::shell::ServiceCore) -> anyhow::Result<Ap
             .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("serv8-agent"))),
         catalog_url: std::env::var("SERV8_CATALOG_URL")
             .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("serv8-catalog"))),
+        problem_url: std::env::var("SERV8_PROBLEM_URL")
+            .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("serv8-problem"))),
+        change_url: std::env::var("SERV8_CHANGE_URL")
+            .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("serv8-change"))),
+        cmdb_url: std::env::var("SERV8_CMDB_URL")
+            .unwrap_or_else(|_| format!("https://{}", cfg.platform_domain("serv8-cmdb"))),
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .map_err(|e| anyhow::anyhow!("link client: {e}"))?,
         m2m_http,
     })
 }
@@ -99,6 +109,23 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
         .route("/v1/health", get(handlers::health))
         .route("/v1/intake/{channel}", post(handlers::intake))
         .route("/v1/counts/open-demand", get(handlers::count_open_demand))
+        .route("/v1/requests", post(crate::requests::create_request_item))
+        .route(
+            "/v1/requests/{id}/fulfil",
+            post(crate::requests::fulfil_request_item),
+        )
+        .route(
+            "/v1/incidents/{id}/links",
+            get(crate::requests::list_links).post(crate::requests::create_link),
+        )
+        .route(
+            "/v1/incidents/{id}/in-flight",
+            get(crate::requests::get_in_flight),
+        )
+        .route(
+            "/v1/internal/reconcile-agent-in-flight",
+            post(crate::requests::reconcile_agent_in_flight),
+        )
         .route("/v1/incidents", get(handlers::list_tickets))
         .route("/v1/incidents/{id}", get(handlers::get_ticket))
         .route("/v1/incidents/{id}", patch(handlers::triage_ticket))

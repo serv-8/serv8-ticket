@@ -439,6 +439,11 @@ State machine: see `../DESIGN.md` §3 "Ticket lifecycle".
 | POST | `/v1/incidents/{id}/messages` | user, agent | `serv8:ticket:message:create` | - |
 | POST | `/v1/requests` | user | `serv8:ticket:request:create` | `request:created` |
 | POST | `/v1/requests/{id}/fulfil` | agent (M2M) | `serv8:ticket:request:fulfil` (gated) | `request:fulfilled` |
+| GET | `/v1/incidents/{id}/links` | user, agent | `serv8:ticket:incident:read` | - |
+| POST | `/v1/incidents/{id}/links` | desk, agent | `serv8:ticket:incident:update` | - |
+| GET | `/v1/incidents/{id}/in-flight` | user, agent | `serv8:ticket:incident:read` | - |
+| GET | `/v1/counts/open-demand` | M2M (catalog) | `serv8:ticket:incident:read` | - |
+| POST | `/v1/internal/reconcile-agent-in-flight` | scheduler | `serv8:ticket:internal:execute` | - |
 | POST | `/v1/major-incidents` | agent (M2M) | `serv8:ticket:major:declare` (gated) | `incident:major_declared` |
 | POST | `/v1/major-incidents/{id}/status` | MIM, agent draft | `serv8:ticket:major:status` (gated) | `incident:updated` |
 | POST | `/v1/internal/approvals/{id}/apply` | Flow only (M2M) | `serv8:ticket:internal:execute` | - |
@@ -553,9 +558,17 @@ flowchart TD
 16. A gated action (resolve, fulfil, declare, status) cannot apply without an
     `allow` verdict or an applied approval.
 17. Intake is idempotent per external message identity.
-18. A request item's `provider_ref` holds no credential material.
+18. A request item's `provider_ref` holds no credential material. The check is on
+    the shape - a bearer or basic prefix, a token or key assignment, a JWT, an
+    AWS-shaped access key - and is deliberately generous: a false positive costs
+    an operator one edit, a false negative costs a leak, because a token stored
+    in a ticket is a token read by every reader of the ticket.
 19. `agent_in_flight` is cleared by the same run-completion path that sets it;
-    a stale flag is corrected by the reconciliation job, never by a handler.
+    a stale flag is corrected by the reconciliation job, never by a handler. A
+    handler cannot distinguish "the run died" from "the run is slow", and
+    guessing wrong on the second steals a ticket from a run that is about to
+    finish. The job guesses nothing: it looks only at how long the flag has
+    stood, which is the one fact a stale flag always has.
 20. A state that declares `ignores_escalation` must also declare a
     `state_kind` of `pending` or `open`; a closed state never ignores escalation
     because a closed ticket has no clocks.

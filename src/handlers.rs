@@ -43,6 +43,17 @@ pub struct AppState {
     pub catalog_url: String,
     /// The transport used for service-to-service calls (cert-presenting).
     pub m2m_http: reqwest::Client,
+    /// Where Serv8:Problem listens, for link validation.
+    pub problem_url: String,
+    /// Where Serv8:Change listens, for link validation.
+    pub change_url: String,
+    /// Where Serv8:CMDB listens, for link validation.
+    pub cmdb_url: String,
+    /// A client for the link checks and the request contract.
+    ///
+    /// Short timeout, low volume: both calls sit on an administrator's or a
+    /// responder's write path, which is not what the gated ticket path wants.
+    pub http: reqwest::Client,
 }
 
 impl sentin8::shield::admin::HasPolicyAdmin for AppState {

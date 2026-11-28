@@ -25,6 +25,8 @@ pub mod openapi;
 pub mod policy;
 /// Service self-registration declarations.
 pub mod registration;
+/// Request items, ticket links and the in-flight flag.
+pub mod requests;
 /// Axum router and state construction.
 pub mod server;
 /// Storage: the SQL behind each handler.
