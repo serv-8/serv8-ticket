@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: Copyright Logically Magic Inc. <hello@logicallymagic.com>
+// SPDX-FileCopyrightText: Copyright Hamid Jahanzad <Hamid@Jahanzad.com>
+// SPDX-FileCopyrightText: Copyright Contributors to the Serv8:Ticket
+// SPDX-License-Identifier: Apache-2.0
+
+//! Service self-registration data for Serv8:Ticket.
+//!
+//! Output via `--print-registration`. `sentin8-cli vertical enroll` provisions
+//! the platform and vertical rows from it.
+//!
+//! See `registry.md` and `DESIGN.md` section 4.
+
+use sentin8::registration::{
+    AdminScope, EventTriggerDecl, M2mGrant, PgRole, PolicySetDecl, Registration, SqlMigration,
+};
+
+const SQL_1_INIT: &str = include_str!("../sql/init.sql");
+
+const PG_ROLES: &[PgRole] = &[PgRole {
+    scope: "serv8:ticket:read,serv8:ticket:write",
+    role: "serv8_ticket_service",
+    bypass_rls: false,
+    database: "serv8",
+    cross_schema_grants: &[],
+}];
+
+const ADMIN_SCOPES: &[AdminScope] = &[
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:intake:create"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:read"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:create"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:update"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:resolve"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:close"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:incident:reopen"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:message:create"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:request:create"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:request:fulfil"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:major:declare"),
+    AdminScope::Tuple("serv8:ticket:admin", "serv8:ticket:major:status"),
+    // Machine-only surfaces. The deadline writer belongs to the breach scan; the
+    // approval apply belongs to the workflow engine.
+    AdminScope::Tuple("serv8:ticket:service", "serv8:ticket:internal:deadlines"),
+    AdminScope::Tuple("serv8:ticket:service", "serv8:ticket:internal:execute"),
+];
+
+const M2M_GRANTS: &[M2mGrant] = &[
+    M2mGrant {
+        workload: "serv8:ticket",
+        scopes: &["sentin8:bus:produce", "sentin8:bus:consume"],
+    },
+    M2mGrant {
+        workload: "ticket",
+        scopes: &["sentin8:bus:produce", "sentin8:bus:consume"],
+    },
+    M2mGrant {
+        workload: "serv8:ticket-policy",
+        scopes: &["sentin8:bus:consume", "sentin8:stat:measure"],
+    },
+    M2mGrant {
+        workload: "ticket-policy",
+        scopes: &["sentin8:bus:consume", "sentin8:stat:measure"],
+    },
+    M2mGrant {
+        workload: "ticket-audit",
+        scopes: &["sentin8:sys:audit:write"],
+    },
+];
+
+const POLICIES: &[PolicySetDecl] = &[PolicySetDecl {
+    policy_set_name: "serv8-ticket-authorization",
+    description: "Requesters read their own tickets; desk agents and administrators read the queue; gated writes ask the governance plane.",
+    policies: r#"
+# A requester reads their own tickets. Row-level security narrows this further;
+# the policy is the coarse admission.
+permit(
+    principal,
+    action == Serv8Ticket::Action::"serv8:ticket:incident:read",
+    resource
+) when {
+    principal.env_id == resource.env_id
+};
+
+# Working the queue is a desk or administrative action.
+permit(
+    principal,
+    action in [
+        Serv8Ticket::Action::"serv8:ticket:incident:update",
+        Serv8Ticket::Action::"serv8:ticket:message:create",
+        Serv8Ticket::Action::"serv8:ticket:major:status"
+    ],
+    resource
+) when {
+    principal.has_scope("serv8:ticket:admin")
+};
+
+# Gated writes are admitted to an agent only through its binding, and the
+# domain service asks the governance plane before applying. The policy admits
+# the scope; the gate decides the write.
+permit(
+    principal,
+    action in [
+        Serv8Ticket::Action::"serv8:ticket:incident:resolve",
+        Serv8Ticket::Action::"serv8:ticket:request:fulfil",
+        Serv8Ticket::Action::"serv8:ticket:major:declare"
+    ],
+    resource
+) when {
+    principal.has_scope("serv8:ticket:admin")
+};
+"#,
+    schema: Some(
+        r#"entity Serv8Ticket;
+action "serv8:ticket:incident:read" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:incident:update" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:incident:resolve" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:message:create" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:request:fulfil" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:major:declare" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
+action "serv8:ticket:major:status" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };"#,
+    ),
+    mode: "enforced",
+    default_enabled: true,
+}];
+
+/// The events this service consumes.
+///
+/// The service consumes its own stream for the reactions it owns. A workaround
+/// becoming available and a change completing are both first-class concerns of
+/// this service, so a direct consumer is the right shape rather than a
+/// function.
+fn event_triggers() -> &'static [EventTriggerDecl] {
+    use std::sync::OnceLock;
+    static TRIGGERS: OnceLock<&'static [EventTriggerDecl]> = OnceLock::new();
+    TRIGGERS.get_or_init(|| {
+        let decls = vec![
+            EventTriggerDecl {
+                event_type: "serv8:problem:known_error:published",
+                target: serde_json::json!({ "kind": "direct" }),
+                consumer_group: "serv8-ticket-known-error",
+                retry: serde_json::json!({ "max_retries": 5, "backoff": "exponential" }),
+            },
+            EventTriggerDecl {
+                event_type: "serv8:ops:sla:breach_risk:raised",
+                target: serde_json::json!({ "kind": "direct" }),
+                consumer_group: "serv8-ticket-breach-risk",
+                retry: serde_json::json!({ "max_retries": 5, "backoff": "exponential" }),
+            },
+            EventTriggerDecl {
+                event_type: "serv8:change:change:completed",
+                target: serde_json::json!({ "kind": "direct" }),
+                consumer_group: "serv8-ticket-change-completed",
+                retry: serde_json::json!({ "max_retries": 5, "backoff": "exponential" }),
+            },
+            EventTriggerDecl {
+                event_type: "sentin8:sys:service:updated",
+                target: serde_json::json!({ "kind": "direct" }),
+                consumer_group: "serv8-ticket-env-init",
+                retry: serde_json::json!({ "max_retries": 5, "backoff": "exponential" }),
+            },
+        ];
+        Box::leak(decls.into_boxed_slice())
+    })
+}
+
+/// Print the registration JSON for the CLI.
+///
+/// # Errors
+///
+/// Propagates a serialization failure rather than emitting a partial document.
+pub fn print(section: Option<String>) -> anyhow::Result<()> {
+    let reg = Registration {
+        service_type: "serv8:ticket",
+        subdomain: "ticket",
+        health_path: "/v1/health",
+        exposure: "internal",
+        admin_scopes: ADMIN_SCOPES,
+        error_codes: &[],
+        consent_providers: &[],
+        consent_flows: &[],
+        admin_ui: None,
+        sql_migrations: vec![SqlMigration {
+            version: 1,
+            name: "init",
+            sql: SQL_1_INIT,
+        }],
+        pg_roles: PG_ROLES,
+        policies: POLICIES,
+        relations: &[],
+        event_triggers: event_triggers(),
+        schedules: &[],
+        audit_findings: None,
+        service_actions: None,
+        m2m_grants: Some(M2M_GRANTS),
+        openapi_url: "/openapi.json",
+        openapi: crate::openapi::dump,
+    };
+    sentin8::registration::print_registration(section, &reg, crate::openapi::dump)
+}

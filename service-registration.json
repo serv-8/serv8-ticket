@@ -1,0 +1,17 @@
+{
+  "vertical": "serv8",
+  "services": [
+    {
+      "service_type": "serv8:ticket",
+      "binary": "serv8-ticket",
+      "subdomain": "ticket",
+      "health_path": "/v1/health",
+      "exposure": "internal",
+      "start_priority": 20,
+      "telemetry_property": {
+        "slug": "ticket",
+        "name": "Serv8:Ticket Telemetry"
+      }
+    }
+  ]
+}
