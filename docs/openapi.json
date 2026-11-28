@@ -1,0 +1,1964 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Serv8:Ticket",
+    "description": "Incident and service request management: omnichannel intake with a requester-address register, the closed lifecycle, three independent clocks whose customer-held time is excluded, gated writes, and major incidents.",
+    "license": {
+      "name": "Apache-2.0"
+    },
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/admin/ui/{page}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Render one page definition.",
+        "description": "An unknown route is a 404 rather than a blank page, because Dash builds its\nsidebar from the same list and a route that is not in it is a bug rather than a\nuser gesture.",
+        "operationId": "render_page",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "description": "Page route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page definition"
+          },
+          "404": {
+            "description": "No such page"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:admin": []
+          }
+        ]
+      }
+    },
+    "/v1/counts/open-demand": {
+      "get": {
+        "tags": [
+          "counts"
+        ],
+        "summary": "Count the tickets still open against a catalogue item.",
+        "description": "Published for the catalogue's retirement guard, which asks the owning service\nrather than reading its tables (`DESIGN.md` section 5 of the catalogue's\ndesign). A ticket is open while its state kind is `open` or `pending`: a\npending ticket is not finished, and retiring a service out from under one\nleaves a requester waiting for an answer that nobody will give.",
+        "operationId": "count_open_demand",
+        "parameters": [
+          {
+            "name": "catalogue_item_id",
+            "in": "query",
+            "description": "Catalogue item",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Open tickets against the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceCount"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:read": []
+          }
+        ]
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness probe.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Service is alive"
+          }
+        }
+      }
+    },
+    "/v1/incidents": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "List tickets.",
+        "operationId": "list_tickets",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "State filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tickets visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:read": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/deadline-freshness": {
+      "get": {
+        "tags": [
+          "manual"
+        ],
+        "summary": "Report how fresh each ticket's deadlines are.",
+        "description": "Manual operation is the case this exists for. With the AI plane stopped, a human\nworks the queue with the values the last computation left behind, and the\ndifference between \"this deadline is current\" and \"this deadline is from\nyesterday\" is the difference between a decision and a guess. The values are\nserved as they stand - never recomputed here, because the deadline path is their\nsingle writer and a second writer would make two answers to one question.",
+        "operationId": "deadline_freshness",
+        "responses": {
+          "200": {
+            "description": "Freshness of the denormalised deadlines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreshnessReport"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:read": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Read one ticket.",
+        "operationId": "get_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket"
+          },
+          "404": {
+            "description": "Not visible to this caller"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:read": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Classify and route a ticket, resolving its commitment in the same act.",
+        "description": "The commitment resolution is one call to the catalogue's resolver, and the\nmatched rule is recorded on the ticket so the choice is auditable. No caller\nreimplements the selection precedence.",
+        "operationId": "triage_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Triaged"
+          },
+          "409": {
+            "description": "Illegal transition"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:update": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/deadlines": {
+      "patch": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Apply the denormalised deadlines. This endpoint has exactly one authorized\ncaller: the breach scan that owns the computation.",
+        "operationId": "write_deadlines",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeadlineUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Deadlines recorded"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:internal:deadlines": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/in-flight": {
+      "get": {
+        "tags": [
+          "reconciliation"
+        ],
+        "summary": "Read a ticket's in-flight state.",
+        "operationId": "get_in_flight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The in-flight state"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:read": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/links": {
+      "get": {
+        "tags": [
+          "links"
+        ],
+        "summary": "List a ticket's links.",
+        "operationId": "list_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket's links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkView"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:read": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "links"
+        ],
+        "summary": "Link a ticket to a record owned by another service.",
+        "description": "The target is validated by asking its owner, never by a join. A join would\nbe faster and would couple the two schemas: the ticket service would stop\nbeing able to answer for a problem link unless the problem service's schema\nhappened to be reachable.\n\nA target that cannot be confirmed is refused rather than stored. A link is a\nclaim that the record exists, and a claim nobody checked is a broken\nreference waiting for a reader to trip over it.",
+        "operationId": "create_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLinkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Link recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown link kind"
+          },
+          "404": {
+            "description": "No such ticket"
+          },
+          "422": {
+            "description": "The linked record does not exist, or duplicates this ticket"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:write": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/messages": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Read a ticket's thread.",
+        "operationId": "list_messages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:read": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Append a message. An agent-authored message restarts the update clock.",
+        "operationId": "append_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Message appended"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:message:create": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/resolve": {
+      "post": {
+        "tags": [
+          "gated"
+        ],
+        "summary": "Resolve a ticket behind the autonomy gate.",
+        "description": "The gate is asked first, and a park leaves the ticket in the awaiting state\nwith the decision recorded. Only an `allow` applies the resolution.",
+        "operationId": "resolve_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved"
+          },
+          "202": {
+            "description": "Parked for approval"
+          },
+          "403": {
+            "description": "The gate refused the write"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:resolve": []
+          }
+        ]
+      }
+    },
+    "/v1/incidents/{id}/transition": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Move a ticket through the lifecycle.",
+        "description": "The closed transition set is enforced here and in storage. Reopening a\nticket is a baseline reset: the resolution clock restarts and a passed\ndeadline is cleared rather than retained as a permanent breach.",
+        "operationId": "transition_ticket",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Transitioned"
+          },
+          "409": {
+            "description": "Illegal transition"
+          },
+          "422": {
+            "description": "A resolution needs a resolution code"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:update": []
+          }
+        ]
+      }
+    },
+    "/v1/intake/{channel}": {
+      "post": {
+        "tags": [
+          "intake"
+        ],
+        "summary": "Accept a message from a channel.",
+        "description": "Intake is idempotent per `(channel, external_id)`: a redelivered webhook\nreturns the ticket it already opened rather than creating a second one.",
+        "operationId": "intake",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "The channel code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The message was already ingested"
+          },
+          "201": {
+            "description": "Ticket opened"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:intake:create": []
+          }
+        ]
+      }
+    },
+    "/v1/internal/approvals/{id}/apply": {
+      "post": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Apply an approval decision.",
+        "description": "The approval is only valid while the ticket is still parked. A record that\nmoved since the park applies nothing and the approval is marked stale, which\nis what stops a decision landing on a ticket that changed underneath it.",
+        "operationId": "apply_approval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Gate decision id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalApplyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied"
+          },
+          "409": {
+            "description": "The record moved; the approval is stale"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:internal:execute": []
+          }
+        ]
+      }
+    },
+    "/v1/internal/reconcile-agent-in-flight": {
+      "post": {
+        "tags": [
+          "reconciliation"
+        ],
+        "summary": "Clear agent-in-flight flags whose run has gone silent.",
+        "description": "This is the only corrector of a stale flag (`DESIGN.md` section 8 invariant\n19). A handler must not clear it: after a timeout a handler cannot tell \"the\nrun died\" from \"the run is slow\", and guessing wrong on the second steals the\nticket from a run that is about to finish. The job guesses nothing - it only\nlooks at how long the flag has stood, which is the one fact a stale flag\nalways has and a live one sometimes does.\n\nThe job is idempotent and safe to run concurrently: the update is a\nconditional one, so two runs cannot both claim to have cleared the same row.",
+        "operationId": "reconcile_agent_in_flight",
+        "responses": {
+          "200": {
+            "description": "Stale flags cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/internal/status": {
+      "get": {
+        "tags": [
+          "status"
+        ],
+        "summary": "Report the operational lags.",
+        "description": "Read-only and cheap: three aggregate queries over indexed predicates. It is\nsafe to poll on a short interval, which is what makes it useful as a health\nsignal rather than something an operator remembers to look at.",
+        "operationId": "operational_status",
+        "responses": {
+          "200": {
+            "description": "Operational lag report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationalStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/major-incidents": {
+      "get": {
+        "tags": [
+          "major"
+        ],
+        "summary": "The open major incident board.",
+        "operationId": "list_major_incidents",
+        "responses": {
+          "200": {
+            "description": "Open declarations"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:incident:read": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "major"
+        ],
+        "summary": "Declare a major incident.",
+        "operationId": "declare_major_incident",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MajorIncidentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Declared"
+          },
+          "409": {
+            "description": "A declaration is already open for this service"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:major:declare": []
+          }
+        ]
+      }
+    },
+    "/v1/requests": {
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "summary": "Raise a request item against a catalogue item's request contract.",
+        "description": "The parameters are validated against the contract the catalogue stores\nbefore the row is written. A request that does not satisfy the contract is\nrefused here rather than parked and failing later, because a requester who\nsubmits a bad form should be told about it in the same breath.",
+        "operationId": "create_request_item",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequestItemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Request item recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestItemView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The parameters do not satisfy the request contract"
+          },
+          "404": {
+            "description": "No such ticket"
+          },
+          "422": {
+            "description": "The catalogue item has no request contract"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:write": []
+          }
+        ]
+      }
+    },
+    "/v1/requests/{id}/fulfil": {
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "summary": "Record how a request item was fulfilled.",
+        "description": "A provider reference that looks like a credential is refused\n(`DESIGN.md` section 8 invariant 18). The check is on the shape, not on the\nvalue: a token stored in a ticket is a token read by every reader of the\nticket, and the field exists to name a record, not to carry a key.",
+        "operationId": "fulfil_request_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Request item id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FulfilBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Fulfilment recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestItemView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The provider reference carries credential material"
+          },
+          "404": {
+            "description": "No such request item"
+          },
+          "409": {
+            "description": "The request was already fulfilled"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:write": []
+          }
+        ]
+      }
+    },
+    "/v1/validation/{resource_kind}": {
+      "put": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Replace the workflow for a resource kind.",
+        "operationId": "put_workflow",
+        "parameters": [
+          {
+            "name": "resource_kind",
+            "in": "path",
+            "description": "ticket, request or major_incident",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Workflow stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The workflow is not evaluable"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:write": []
+          }
+        ]
+      }
+    },
+    "/v1/validation/{resource_kind}/project": {
+      "post": {
+        "tags": [
+          "validation"
+        ],
+        "summary": "Project the workflow against the values a form currently holds.",
+        "description": "No side effect: nothing is written, so a caller may ask on every keystroke.",
+        "operationId": "project",
+        "parameters": [
+          {
+            "name": "resource_kind",
+            "in": "path",
+            "description": "ticket, request or major_incident",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Projection"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No workflow is stored for this resource kind"
+          }
+        },
+        "security": [
+          {
+            "serv8:ticket:ticket:read": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApprovalApplyBody": {
+        "type": "object",
+        "description": "The body the workflow engine posts when an approval is decided.",
+        "required": [
+          "approved"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean",
+            "description": "Whether it was approved."
+          }
+        }
+      },
+      "CreateLinkBody": {
+        "type": "object",
+        "description": "The body for creating a link.",
+        "required": [
+          "linked_kind",
+          "linked_id"
+        ],
+        "properties": {
+          "linked_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The related record's identifier."
+          },
+          "linked_kind": {
+            "type": "string",
+            "description": "`problem`, `change`, `ci`, `duplicate` or `parent`."
+          }
+        }
+      },
+      "CreateRequestItemBody": {
+        "type": "object",
+        "description": "The body for raising a request item.",
+        "required": [
+          "ticket_id",
+          "catalogue_item_id",
+          "request_kind",
+          "params"
+        ],
+        "properties": {
+          "catalogue_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The catalogue item the request is for."
+          },
+          "params": {
+            "description": "The parameters the requester supplied."
+          },
+          "request_kind": {
+            "type": "string",
+            "description": "The kind of request within that item."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket the request belongs to."
+          }
+        }
+      },
+      "CriterionView": {
+        "type": "object",
+        "description": "One criterion.",
+        "required": [
+          "field",
+          "equals"
+        ],
+        "properties": {
+          "equals": {
+            "type": "string",
+            "description": "The value it must equal."
+          },
+          "field": {
+            "type": "string",
+            "description": "The field."
+          }
+        }
+      },
+      "DeadlineFreshness": {
+        "type": "object",
+        "description": "One ticket's denormalised deadlines, with how old they are.",
+        "required": [
+          "ticket_id",
+          "stale"
+        ],
+        "properties": {
+          "age_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How old the computation is, in seconds."
+          },
+          "computed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its deadlines were last computed.\n\n`None` means they were never computed, which is different from being old:\na ticket with no computation has no deadline to trust at all."
+          },
+          "resolve_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The resolution deadline, as last computed."
+          },
+          "response_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The response deadline, as last computed."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "Whether the computation is old enough to be marked stale."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket."
+          },
+          "update_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The update deadline, as last computed."
+          }
+        }
+      },
+      "DeadlineUpdate": {
+        "type": "object",
+        "description": "The body the deadline owner submits.",
+        "properties": {
+          "next_escalation_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The minimum live clock."
+          },
+          "resolve_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The resolution deadline."
+          },
+          "resolve_escalation_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The resolution escalation instant."
+          },
+          "response_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The response deadline."
+          },
+          "response_escalation_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The response escalation instant."
+          },
+          "update_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The update deadline."
+          },
+          "update_escalation_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The update escalation instant."
+          }
+        }
+      },
+      "EffectView": {
+        "type": "object",
+        "description": "One effect.",
+        "required": [
+          "field",
+          "effect"
+        ],
+        "properties": {
+          "effect": {
+            "type": "string",
+            "description": "What the effect asks for."
+          },
+          "field": {
+            "type": "string",
+            "description": "The field the effect names."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value a suggestion proposes, or the options a restriction permits."
+          }
+        }
+      },
+      "FreshnessReport": {
+        "type": "object",
+        "description": "The freshness report.",
+        "required": [
+          "tickets",
+          "stale",
+          "never_computed",
+          "stale_after_seconds"
+        ],
+        "properties": {
+          "never_computed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many have never been computed.",
+            "minimum": 0
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are stale.",
+            "minimum": 0
+          },
+          "stale_after_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The age beyond which a computation is marked stale, in seconds."
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeadlineFreshness"
+            },
+            "description": "One row per ticket, newest computation first."
+          }
+        }
+      },
+      "FulfilBody": {
+        "type": "object",
+        "description": "The body for recording a fulfilment.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "evidence": {
+            "description": "The evidence, for the audit trail."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "How it ended: `fulfilled` or `failed`."
+          },
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A pointer into the provider's system."
+          },
+          "result": {
+            "description": "What the provider produced."
+          }
+        }
+      },
+      "IntakeBody": {
+        "type": "object",
+        "description": "One inbound message, as a channel adapter sends it.",
+        "required": [
+          "external_id",
+          "sender",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "The message body."
+          },
+          "external_id": {
+            "type": "string",
+            "description": "The channel's own identifier for the message."
+          },
+          "is_request": {
+            "type": "boolean",
+            "description": "Whether it is a service request rather than an incident."
+          },
+          "sender": {
+            "type": "string",
+            "description": "The sender, as the channel knows them."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The subject line, when the channel has one."
+          }
+        }
+      },
+      "IntakeResult": {
+        "type": "object",
+        "description": "The intake result.",
+        "required": [
+          "id",
+          "created",
+          "requester_known"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "description": "Whether this call created it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket the message produced, or the one it already produced."
+          },
+          "requester_known": {
+            "type": "boolean",
+            "description": "Whether the sender matched a known address."
+          }
+        }
+      },
+      "LinkView": {
+        "type": "object",
+        "description": "A link as the API exposes it.",
+        "required": [
+          "id",
+          "ticket_id",
+          "linked_kind",
+          "linked_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The link row."
+          },
+          "linked_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The related record's identifier."
+          },
+          "linked_kind": {
+            "type": "string",
+            "description": "`problem`, `change`, `ci`, `duplicate` or `parent`."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket it belongs to."
+          }
+        }
+      },
+      "MajorIncidentBody": {
+        "type": "object",
+        "description": "The body for declaring a major incident.",
+        "required": [
+          "title",
+          "item_id"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The affected service."
+          },
+          "ticket_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The tickets the declaration aggregates."
+          },
+          "title": {
+            "type": "string",
+            "description": "A summary for the war room."
+          }
+        }
+      },
+      "MessageBody": {
+        "type": "object",
+        "description": "The body for appending a message.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "author_kind": {
+            "type": "string",
+            "description": "`human`, `agent` or `system`."
+          },
+          "body": {
+            "type": "string",
+            "description": "The text."
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "Whether it is invisible to the requester."
+          }
+        }
+      },
+      "OperationalStatus": {
+        "type": "object",
+        "description": "The operational lag report.",
+        "required": [
+          "service",
+          "outbox_pending",
+          "outbox_exhausted",
+          "journal_pending",
+          "dlq_depth",
+          "degraded"
+        ],
+        "properties": {
+          "consumer_lag_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long since the service last took in an external signal, in seconds.\n\n`None` for a service that takes no external signal stream. That is the\nhonest answer: a zero would claim a check nobody performs."
+          },
+          "degraded": {
+            "type": "boolean",
+            "description": "Whether any of the three lags has crossed its warning threshold."
+          },
+          "dlq_depth": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The depth of the dead-letter queue, when this service declares one.\n\nA depth rather than a flag: a queue with one stuck message is a puzzle and\na queue with ten thousand is an outage, and the two want different\nattention.",
+            "minimum": 0
+          },
+          "journal_lag_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The oldest unpushed audit row, in seconds."
+          },
+          "journal_pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many audit rows are waiting.",
+            "minimum": 0
+          },
+          "outbox_exhausted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many have exhausted their retry budget.",
+            "minimum": 0
+          },
+          "outbox_lag_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The oldest unrelayed event, in seconds.\n\n`None` means nothing is waiting, which is the healthy answer and is\ndifferent from zero - zero would mean the oldest event has just arrived."
+          },
+          "outbox_pending": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many events are waiting.",
+            "minimum": 0
+          },
+          "service": {
+            "type": "string",
+            "description": "The service that answered."
+          }
+        }
+      },
+      "Projection": {
+        "type": "object",
+        "description": "The projection a renderer reads.",
+        "required": [
+          "required",
+          "hidden",
+          "read_only",
+          "suggested",
+          "restricted",
+          "version"
+        ],
+        "properties": {
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields that must not be shown."
+          },
+          "read_only": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields that cannot be edited."
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fields that must carry a value."
+          },
+          "restricted": {
+            "type": "object",
+            "description": "The permitted options per restricted field.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "suggested": {
+            "type": "object",
+            "description": "The suggested values.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The workflow version the projection was computed from."
+          }
+        }
+      },
+      "ProjectionRequest": {
+        "type": "object",
+        "description": "The values a form currently holds.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "description": "The field values typed so far.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ReconciliationResult": {
+        "type": "object",
+        "description": "The reconciliation result.",
+        "required": [
+          "cleared",
+          "stale_after_minutes"
+        ],
+        "properties": {
+          "cleared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many stale flags were cleared.",
+            "minimum": 0
+          },
+          "stale_after_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a run may hold a ticket before its flag is stale, in minutes."
+          }
+        }
+      },
+      "ReferenceCount": {
+        "type": "object",
+        "description": "The count a peer service reads before it changes a shared fact.",
+        "required": [
+          "count",
+          "ids"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many records reference the subject.",
+            "minimum": 0
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A bounded sample of the referencing identifiers.\n\nBounded because its purpose is to let an operator recognise what is\nblocking, not to be a listing endpoint. A service with four hundred open\ntickets needs the number and the first few, not four hundred ids."
+          }
+        }
+      },
+      "RequestItemView": {
+        "type": "object",
+        "description": "A request item as the API exposes it.",
+        "required": [
+          "id",
+          "ticket_id",
+          "catalogue_item_id",
+          "request_kind",
+          "params",
+          "state"
+        ],
+        "properties": {
+          "catalogue_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The catalogue item it was raised against."
+          },
+          "evidence": {
+            "description": "The evidence the fulfilment left behind."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The request item."
+          },
+          "params": {
+            "description": "The parameters the requester supplied, already validated."
+          },
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A pointer into the provider's system. Never credential material."
+          },
+          "request_kind": {
+            "type": "string",
+            "description": "The kind of request."
+          },
+          "result": {
+            "description": "What the provider returned, once it has run."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`, `awaiting_approval`, `fulfilled` or `failed`."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket it belongs to."
+          }
+        }
+      },
+      "ResolveBody": {
+        "type": "object",
+        "description": "The body for resolving a ticket through the gate.",
+        "required": [
+          "resolution_code",
+          "idempotency_key"
+        ],
+        "properties": {
+          "confidence_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The run's confidence in basis points. Absent parks.",
+            "minimum": 0
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Idempotency key for the gate evaluation."
+          },
+          "resolution_code": {
+            "type": "string",
+            "description": "The resolution code."
+          }
+        }
+      },
+      "RuleView": {
+        "type": "object",
+        "description": "One rule as the API exposes it.",
+        "required": [
+          "criteria",
+          "effects"
+        ],
+        "properties": {
+          "criteria": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CriterionView"
+            },
+            "description": "The field-and-value pairs, all of which must hold."
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectView"
+            },
+            "description": "The effects that apply while the criteria hold."
+          }
+        }
+      },
+      "TicketView": {
+        "type": "object",
+        "description": "A ticket as the API exposes it.",
+        "required": [
+          "id",
+          "ticket_type",
+          "state",
+          "title",
+          "body",
+          "requester_sub",
+          "channel",
+          "tto_passed",
+          "ttu_passed",
+          "ttr_passed",
+          "escalated",
+          "awaiting_approval",
+          "pending_total_minutes",
+          "clock_paused",
+          "opened_at"
+        ],
+        "properties": {
+          "awaiting_approval": {
+            "type": "boolean",
+            "description": "Whether a gated write is parked."
+          },
+          "body": {
+            "type": "string",
+            "description": "Its body."
+          },
+          "channel": {
+            "type": "string",
+            "description": "The channel."
+          },
+          "clock_paused": {
+            "type": "boolean",
+            "description": "Whether the clock is currently paused."
+          },
+          "commitment_rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The applied selection rule."
+          },
+          "escalated": {
+            "type": "boolean",
+            "description": "Whether the ticket has escalated."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ticket."
+          },
+          "next_escalation_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The minimum live clock."
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it opened."
+          },
+          "pending_total_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The accumulated customer-held minutes."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Priority."
+          },
+          "requester_sub": {
+            "type": "string",
+            "description": "Who raised it."
+          },
+          "service_level_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The applied commitment."
+          },
+          "state": {
+            "type": "string",
+            "description": "Where it is."
+          },
+          "ticket_type": {
+            "type": "string",
+            "description": "Incident or request."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its summary."
+          },
+          "tto_passed": {
+            "type": "boolean",
+            "description": "The response promise was missed."
+          },
+          "ttr_passed": {
+            "type": "boolean",
+            "description": "The resolution promise was missed."
+          },
+          "ttu_passed": {
+            "type": "boolean",
+            "description": "The update promise was missed."
+          }
+        }
+      },
+      "TransitionBody": {
+        "type": "object",
+        "description": "The body for a state transition.",
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "resolution_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resolution code, required to resolve."
+          },
+          "to": {
+            "type": "string",
+            "description": "The target state."
+          }
+        }
+      },
+      "TriageBody": {
+        "type": "object",
+        "description": "The body for triaging a ticket.",
+        "properties": {
+          "assigned_sub": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The human assignee."
+          },
+          "impact": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The impact."
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The catalogue item to classify against."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Priority 1 to 4.",
+            "minimum": 0
+          },
+          "ticket_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`incident` or `request`."
+          },
+          "urgency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The urgency."
+          }
+        }
+      },
+      "WorkflowView": {
+        "type": "object",
+        "description": "A stored workflow.",
+        "required": [
+          "resource_kind",
+          "rules",
+          "version"
+        ],
+        "properties": {
+          "resource_kind": {
+            "type": "string",
+            "description": "The resource kind it applies to."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleView"
+            },
+            "description": "The rules."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version, which increments on every replace.\n\nA renderer that cached a projection names the version it used, so a screen\nbuilt from a superseded workflow is visibly out of date rather than quietly\nwrong."
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "health",
+      "description": "Liveness"
+    },
+    {
+      "name": "status",
+      "description": "Operational lags"
+    },
+    {
+      "name": "counts",
+      "description": "Reference counts other services ask for"
+    },
+    {
+      "name": "validation",
+      "description": "The form-time validation plane"
+    },
+    {
+      "name": "manual",
+      "description": "Freshness of computed values for manual operation"
+    },
+    {
+      "name": "requests",
+      "description": "Request items and their fulfilment"
+    },
+    {
+      "name": "links",
+      "description": "Relationships to records other services own"
+    },
+    {
+      "name": "reconciliation",
+      "description": "Correction of stale run state"
+    },
+    {
+      "name": "intake",
+      "description": "Omnichannel intake"
+    },
+    {
+      "name": "tickets",
+      "description": "The ticket record, its thread and its lifecycle"
+    },
+    {
+      "name": "gated",
+      "description": "Writes behind the autonomy gate"
+    },
+    {
+      "name": "major",
+      "description": "Major incidents"
+    },
+    {
+      "name": "internal",
+      "description": "Machine-only: deadlines and approvals"
+    }
+  ]
+}
