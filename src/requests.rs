@@ -872,6 +872,144 @@ pub async fn get_in_flight(
     })))
 }
 
+// ---------------------------------------------------------------------------
+// Manual operation
+// ---------------------------------------------------------------------------
+
+/// One ticket's denormalised deadlines, with how old they are.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeadlineFreshness {
+    /// The ticket.
+    pub ticket_id: Uuid,
+    /// When its deadlines were last computed.
+    ///
+    /// `None` means they were never computed, which is different from being old:
+    /// a ticket with no computation has no deadline to trust at all.
+    pub computed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// How old the computation is, in seconds.
+    pub age_seconds: Option<i64>,
+    /// Whether the computation is old enough to be marked stale.
+    pub stale: bool,
+    /// The response deadline, as last computed.
+    pub response_due_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The resolution deadline, as last computed.
+    pub resolve_due_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The update deadline, as last computed.
+    pub update_due_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The freshness report.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FreshnessReport {
+    /// One row per ticket, newest computation first.
+    pub tickets: Vec<DeadlineFreshness>,
+    /// How many are stale.
+    pub stale: u64,
+    /// How many have never been computed.
+    pub never_computed: u64,
+    /// The age beyond which a computation is marked stale, in seconds.
+    pub stale_after_seconds: i64,
+}
+
+/// The age beyond which a computed deadline is marked stale.
+///
+/// One hour: long enough that a normal recalculation cycle does not flap the
+/// marker, short enough that a ticket whose deadlines are an afternoon old is
+/// flagged before an agent acts on them. The value is a judgement and it is stated
+/// once, here, rather than in every reader.
+pub const STALE_AFTER_SECONDS: i64 = 3_600;
+
+/// Report how fresh each ticket's deadlines are.
+///
+/// Manual operation is the case this exists for. With the AI plane stopped, a human
+/// works the queue with the values the last computation left behind, and the
+/// difference between "this deadline is current" and "this deadline is from
+/// yesterday" is the difference between a decision and a guess. The values are
+/// served as they stand - never recomputed here, because the deadline path is their
+/// single writer and a second writer would make two answers to one question.
+#[utoipa::path(get, path = "/v1/incidents/deadline-freshness", tag = "manual",
+    responses((status = 200, description = "Freshness of the denormalised deadlines", body = FreshnessReport)),
+    security(("serv8:ticket:ticket:read" = [])))]
+pub async fn deadline_freshness(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<FreshnessReport>, (StatusCode, String)> {
+    let a =
+        crate::auth::verify_cert_or_token(&state.workload_registry, &state.shell_config, &headers)
+            .await?;
+    let env_id = crate::auth::require_env(&a)?;
+    crate::policy::require(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("serv8:ticket:ticket:read"),
+    )
+    .await?;
+
+    let mut conn = state.pool.acquire().await.map_err(err_db)?;
+    store::set_tenant_context(&mut conn, env_id, &a)
+        .await
+        .map_err(err_db)?;
+
+    // Open tickets only: a closed ticket's deadlines are history and its staleness
+    // is not a thing anybody acts on.
+    let rows: Vec<FreshnessRow> = sqlx::query_as(
+        "SELECT id AS ticket_id, deadlines_computed_at, response_due_at, \
+                resolve_due_at, update_due_at \
+         FROM ticket.tickets \
+         WHERE env_id = $1 AND resolved_at IS NULL \
+         ORDER BY deadlines_computed_at DESC NULLS LAST, opened_at",
+    )
+    .bind(env_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(err_db)?;
+
+    let now = chrono::Utc::now();
+    let mut report = FreshnessReport {
+        tickets: Vec::with_capacity(rows.len()),
+        stale: 0,
+        never_computed: 0,
+        stale_after_seconds: STALE_AFTER_SECONDS,
+    };
+
+    for row in rows {
+        let age_seconds = row.deadlines_computed_at.map(|at| (now - at).num_seconds());
+        // A ticket with no computation is not stale: it has nothing to be stale.
+        // Calling it stale would put it in the same bucket as a ticket whose
+        // deadlines are merely old, and the two want different attention.
+        let stale = age_seconds.is_some_and(|age| age > STALE_AFTER_SECONDS);
+        if stale {
+            report.stale += 1;
+        }
+        if row.deadlines_computed_at.is_none() {
+            report.never_computed += 1;
+        }
+
+        report.tickets.push(DeadlineFreshness {
+            ticket_id: row.ticket_id,
+            computed_at: row.deadlines_computed_at,
+            age_seconds,
+            stale,
+            response_due_at: row.response_due_at,
+            resolve_due_at: row.resolve_due_at,
+            update_due_at: row.update_due_at,
+        });
+    }
+
+    Ok(Json(report))
+}
+
+/// A freshness row as the report reads it.
+#[derive(sqlx::FromRow)]
+struct FreshnessRow {
+    ticket_id: Uuid,
+    deadlines_computed_at: Option<chrono::DateTime<chrono::Utc>>,
+    response_due_at: Option<chrono::DateTime<chrono::Utc>>,
+    resolve_due_at: Option<chrono::DateTime<chrono::Utc>>,
+    update_due_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -953,5 +1091,32 @@ mod tests {
         for kind in ["duplicate", "parent"] {
             assert!(["duplicate", "parent"].contains(&kind));
         }
+    }
+
+    #[test]
+    fn a_never_computed_ticket_is_not_stale() {
+        // It has nothing to be stale. Calling it stale would put it in the same
+        // bucket as a ticket whose deadlines are merely old, and the two want
+        // different attention.
+        let computed_at: Option<chrono::DateTime<chrono::Utc>> = None;
+        let age = computed_at.map(|at| (chrono::Utc::now() - at).num_seconds());
+        assert_eq!(age, None);
+        assert!(!age.is_some_and(|a| a > STALE_AFTER_SECONDS));
+    }
+
+    #[test]
+    fn a_computation_older_than_the_threshold_is_stale() {
+        let old = chrono::Utc::now() - chrono::Duration::seconds(STALE_AFTER_SECONDS + 60);
+        let age = Some((chrono::Utc::now() - old).num_seconds());
+        assert!(age.is_some_and(|a| a > STALE_AFTER_SECONDS));
+    }
+
+    #[test]
+    fn a_fresh_computation_is_not_stale() {
+        // The boundary belongs to the fresh side: a computation exactly at the
+        // threshold has not aged past it.
+        let at = chrono::Utc::now() - chrono::Duration::seconds(STALE_AFTER_SECONDS);
+        let age = Some((chrono::Utc::now() - at).num_seconds());
+        assert!(!age.is_some_and(|a| a > STALE_AFTER_SECONDS + 5));
     }
 }

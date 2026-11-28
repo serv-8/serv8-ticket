@@ -115,6 +115,10 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
         .route("/v1/intake/{channel}", post(handlers::intake))
         .route("/v1/counts/open-demand", get(handlers::count_open_demand))
         .route(
+            "/v1/incidents/deadline-freshness",
+            get(crate::requests::deadline_freshness),
+        )
+        .route(
             "/v1/validation/{resource_kind}",
             put(crate::validation::put_workflow),
         )
