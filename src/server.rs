@@ -107,6 +107,7 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
 
     router
         .route("/v1/health", get(handlers::health))
+        .route("/v1/admin/ui/{page}", get(crate::admin::render_page))
         .route("/v1/intake/{channel}", post(handlers::intake))
         .route("/v1/counts/open-demand", get(handlers::count_open_demand))
         .route(

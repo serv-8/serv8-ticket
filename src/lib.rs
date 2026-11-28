@@ -14,6 +14,9 @@
 #![deny(missing_docs)]
 
 /// Request authentication - certificate first, bearer fallback.
+/// The admin UI page definitions.
+pub mod admin;
+/// Request authentication.
 pub mod auth;
 /// Pure domain logic: the lifecycle, the three clocks and the gate.
 pub mod domain;

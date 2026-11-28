@@ -20,6 +20,7 @@ use utoipa::OpenApi;
     ),
     paths(
         crate::handlers::health,
+        crate::admin::render_page,
         crate::handlers::intake,
         crate::handlers::count_open_demand,
         crate::validation::put_workflow,
