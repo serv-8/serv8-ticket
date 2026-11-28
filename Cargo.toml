@@ -8,7 +8,7 @@ name = "serv8-ticket"
 version = "1.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Serv8-dev/serv8-ticket"
+repository = "https://github.com/serv-8/serv8-ticket"
 rust-version = "1.85"
 description = "Serv8:Ticket - incident and service request management, the three clocks and major incidents"
 
@@ -26,7 +26,7 @@ path = "src/lib.rs"
 # `sentin8` facade.
 sentin8 = { git = "https://github.com/Sentin8/sentin8-sdk", tag = "sdk-v1.0.0" }
 # The vertical namespace facade: every serv8 wire contract.
-serv8 = { git = "https://github.com/Serv8-dev/serv8-sdk", tag = "serv8-sdk-v1.1.0" }
+serv8 = { git = "https://github.com/serv-8/serv8-sdk", tag = "serv8-sdk-v1.1.0" }
 
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }
