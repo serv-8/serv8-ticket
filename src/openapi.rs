@@ -20,6 +20,7 @@ use utoipa::OpenApi;
     ),
     paths(
         crate::handlers::health,
+        crate::status::operational_status,
         crate::admin::render_page,
         crate::handlers::intake,
         crate::handlers::count_open_demand,
@@ -44,6 +45,7 @@ use utoipa::OpenApi;
         crate::handlers::apply_approval
     ),
     components(schemas(
+        crate::status::OperationalStatus,
         crate::handlers::ReferenceCount,
         crate::validation::WorkflowView,
         crate::validation::RuleView,
@@ -70,6 +72,7 @@ use utoipa::OpenApi;
     )),
     tags(
         (name = "health", description = "Liveness"),
+        (name = "status", description = "Operational lags"),
         (name = "counts", description = "Reference counts other services ask for"),
         (name = "validation", description = "The form-time validation plane"),
         (name = "requests", description = "Request items and their fulfilment"),
