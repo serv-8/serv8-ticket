@@ -257,6 +257,27 @@ CREATE INDEX IF NOT EXISTS idx_ticket_request_items_ticket
     ON ticket.request_items (env_id, ticket_id);
 
 -- ---------------------------------------------------------------------------
+-- validation_workflows - the form-time validation plane
+-- ---------------------------------------------------------------------------
+-- One workflow per resource kind. The body is a rule list, evaluated with no side
+-- effect by the renderer and again by the submit path: a rule enforced on submit
+-- but not shown is a trap, and a rule shown but not enforced is decoration.
+CREATE TABLE IF NOT EXISTS ticket.validation_workflows (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    env_id          UUID NOT NULL,
+    resource_kind   TEXT NOT NULL
+        CHECK (resource_kind IN ('ticket', 'request', 'major_incident')),
+    body            JSONB NOT NULL DEFAULT '{"rules":[]}',
+    -- Increments on every replace, so a renderer that cached a projection can
+    -- name the version it used and a superseded screen is visibly out of date
+    -- rather than quietly wrong.
+    version         INTEGER NOT NULL DEFAULT 1,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT validation_workflows_kind_key UNIQUE (env_id, resource_kind)
+);
+
+-- ---------------------------------------------------------------------------
 -- RLS: every tenant table, forced
 -- ---------------------------------------------------------------------------
 DO $$
@@ -435,7 +456,7 @@ CREATE POLICY audit_journal_dml ON ticket.audit_journal
 -- ---------------------------------------------------------------------------
 GRANT USAGE ON SCHEMA ticket TO serv8_ticket_service;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-    ticket.tickets, ticket.ticket_messages, ticket.ticket_links,
+    ticket.validation_workflows, ticket.tickets, ticket.ticket_messages, ticket.ticket_links,
     ticket.ticket_channels, ticket.ticket_states, ticket.requester_addresses,
     ticket.major_incidents, ticket.request_items,
     ticket.outbox

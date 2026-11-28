@@ -7,7 +7,7 @@
 //!
 //! See `DESIGN.md` section 2.
 
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 
 use crate::handlers::{self, AppState};
 
@@ -109,6 +109,14 @@ pub fn routes(router: axum::Router<AppState>) -> axum::Router<AppState> {
         .route("/v1/health", get(handlers::health))
         .route("/v1/intake/{channel}", post(handlers::intake))
         .route("/v1/counts/open-demand", get(handlers::count_open_demand))
+        .route(
+            "/v1/validation/{resource_kind}",
+            put(crate::validation::put_workflow),
+        )
+        .route(
+            "/v1/validation/{resource_kind}/project",
+            post(crate::validation::project),
+        )
         .route("/v1/requests", post(crate::requests::create_request_item))
         .route(
             "/v1/requests/{id}/fulfil",

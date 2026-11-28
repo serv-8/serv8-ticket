@@ -325,6 +325,7 @@ erDiagram
 | `ticket_states` | env-scoped | The tenant-editable state vocabulary; `ignores_escalation` exempts a state from all SLA clocks |
 | `requester_addresses` | env-scoped | One person (`subject`), many addresses; the ticket references the address used, so a second address from the same person is recognised |
 | `ticket_messages` | env-scoped, inherits ticket visibility | `internal = true` messages are hidden from the requester |
+| `validation_workflows` | env-scoped | One workflow per resource kind. The body is a rule list evaluated with no side effect by the renderer and again by the submit path; `version` increments on every replace so a cached screen names the version it used |
 | `ticket_links` | env-scoped | Polymorphic link; the target is validated by calling the owning service's API, never by a join |
 | `ticket_channels` | env-scoped | Webhook secrets stored by reference only |
 | `major_incidents` | env-scoped | One open major incident per `(env_id, item_id)` - unique partial index |

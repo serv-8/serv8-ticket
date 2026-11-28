@@ -31,3 +31,5 @@ pub mod requests;
 pub mod server;
 /// Storage: the SQL behind each handler.
 pub mod store;
+/// The form-time validation projection.
+pub mod validation;
