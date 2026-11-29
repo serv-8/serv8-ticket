@@ -111,45 +111,89 @@ const POLICIES: &[PolicySetDecl] = &[PolicySetDecl {
     policies: r#"
 permit(
     principal,
-    action == Action::"serv8:ticket:incident:read",
+    action in [
+        Action::"serv8:ticket:incident:read"
+    ],
     resource
 ) when {
     principal.env_id != ""
 };
 
+// Writes: each action accepts its OWN scope (what the Desk app requests at
+// sign-in: `serv8:ticket:incident:update`, `serv8:ticket:message:create`,
+// `serv8:ticket:major:status`, ...) plus the vertical admin scope. Gating on
+// `serv8:ticket:admin` alone refused every real desk write - the app never
+// asks for the vertical admin scope (the bank8 house pattern).
 permit(
     principal,
-    action in [
-        Action::"serv8:ticket:incident:update",
-        Action::"serv8:ticket:message:create",
-        Action::"serv8:ticket:major:status"
-    ],
+    action == Action::"serv8:ticket:incident:update",
     resource
 ) when {
-    principal.scopes.contains("serv8:ticket:admin")
+    principal.scopes.contains("serv8:ticket:incident:update")
+    || principal.scopes.contains("serv8:ticket:admin")
 };
 
 permit(
     principal,
-    action in [
-        Action::"serv8:ticket:incident:resolve",
-        Action::"serv8:ticket:request:fulfil",
-        Action::"serv8:ticket:major:declare"
-    ],
+    action == Action::"serv8:ticket:message:create",
     resource
 ) when {
-    principal.scopes.contains("serv8:ticket:admin")
+    principal.scopes.contains("serv8:ticket:message:create")
+    || principal.scopes.contains("serv8:ticket:admin")
+};
+
+permit(
+    principal,
+    action == Action::"serv8:ticket:incident:resolve",
+    resource
+) when {
+    principal.scopes.contains("serv8:ticket:incident:resolve")
+    || principal.scopes.contains("serv8:ticket:admin")
+};
+
+permit(
+    principal,
+    action == Action::"serv8:ticket:major:status",
+    resource
+) when {
+    principal.scopes.contains("serv8:ticket:major:status")
+    || principal.scopes.contains("serv8:ticket:admin")
+};
+
+permit(
+    principal,
+    action == Action::"serv8:ticket:major:declare",
+    resource
+) when {
+    principal.scopes.contains("serv8:ticket:major:declare")
+    || principal.scopes.contains("serv8:ticket:admin")
+};
+
+permit(
+    principal,
+    action == Action::"serv8:ticket:request:fulfil",
+    resource
+) when {
+    principal.scopes.contains("serv8:ticket:request:fulfil")
+    || principal.scopes.contains("serv8:ticket:admin")
 };
 "#,
     schema: Some(
         r#"entity User { scopes: Set<String>, env_id: String };
 entity Resource;
+action "serv8:ticket:incident:close" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:incident:create" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:incident:read" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:incident:reopen" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:incident:resolve" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:incident:update" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:intake:create" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:internal:deadlines" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:internal:execute" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:major:declare" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:major:status" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:message:create" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:request:create" appliesTo { principal: [User], resource: [Resource] };
 action "serv8:ticket:request:fulfil" appliesTo { principal: [User], resource: [Resource] };"#,
     ),
     mode: "enforced",
