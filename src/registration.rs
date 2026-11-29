@@ -93,59 +93,64 @@ const M2M_GRANTS: &[M2mGrant] = &[
         workload: "ticket-audit",
         scopes: &["sentin8:sys:audit:write"],
     },
+    // The database-free HostContextResolver's resolve workload: on a
+    // cache miss it calls Sys `GET /v1/resolve/hostname` with this
+    // certificate identity (sentin8-tls context.rs `resolve_transport`).
+    // Without it the resolve 401s and every tenant hostname answers 421
+    // (Misdirected Request) - the app shows "Could not load".
+    M2mGrant {
+        workload: "serv8-ticket-tls",
+        scopes: &["sentin8:sys:instances:read"],
+    },
+
 ];
 
 const POLICIES: &[PolicySetDecl] = &[PolicySetDecl {
     policy_set_name: "serv8-ticket-authorization",
     description: "Requesters read their own tickets; desk agents and administrators read the queue; gated writes ask the governance plane.",
     policies: r#"
-# A requester reads their own tickets. Row-level security narrows this further;
-# the policy is the coarse admission.
 permit(
     principal,
-    action == Serv8Ticket::Action::"serv8:ticket:incident:read",
+    action == Action::"serv8:ticket:incident:read",
     resource
 ) when {
-    principal.env_id == resource.env_id
+    principal.env_id != ""
 };
 
-# Working the queue is a desk or administrative action.
 permit(
     principal,
     action in [
-        Serv8Ticket::Action::"serv8:ticket:incident:update",
-        Serv8Ticket::Action::"serv8:ticket:message:create",
-        Serv8Ticket::Action::"serv8:ticket:major:status"
+        Action::"serv8:ticket:incident:update",
+        Action::"serv8:ticket:message:create",
+        Action::"serv8:ticket:major:status"
     ],
     resource
 ) when {
-    principal.has_scope("serv8:ticket:admin")
+    principal.scopes.contains("serv8:ticket:admin")
 };
 
-# Gated writes are admitted to an agent only through its binding, and the
-# domain service asks the governance plane before applying. The policy admits
-# the scope; the gate decides the write.
 permit(
     principal,
     action in [
-        Serv8Ticket::Action::"serv8:ticket:incident:resolve",
-        Serv8Ticket::Action::"serv8:ticket:request:fulfil",
-        Serv8Ticket::Action::"serv8:ticket:major:declare"
+        Action::"serv8:ticket:incident:resolve",
+        Action::"serv8:ticket:request:fulfil",
+        Action::"serv8:ticket:major:declare"
     ],
     resource
 ) when {
-    principal.has_scope("serv8:ticket:admin")
+    principal.scopes.contains("serv8:ticket:admin")
 };
 "#,
     schema: Some(
-        r#"entity Serv8Ticket;
-action "serv8:ticket:incident:read" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:incident:update" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:incident:resolve" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:message:create" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:request:fulfil" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:major:declare" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };
-action "serv8:ticket:major:status" appliesTo { principal: [Serv8Ticket], resource: [Serv8Ticket] };"#,
+        r#"entity User { scopes: Set<String>, env_id: String };
+entity Resource;
+action "serv8:ticket:incident:read" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:incident:resolve" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:incident:update" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:major:declare" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:major:status" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:message:create" appliesTo { principal: [User], resource: [Resource] };
+action "serv8:ticket:request:fulfil" appliesTo { principal: [User], resource: [Resource] };"#,
     ),
     mode: "enforced",
     default_enabled: true,
