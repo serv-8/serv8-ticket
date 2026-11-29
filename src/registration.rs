@@ -79,7 +79,15 @@ const M2M_GRANTS: &[M2mGrant] = &[
     },
     M2mGrant {
         workload: "ticket",
-        scopes: &["sentin8:bus:produce", "sentin8:bus:consume"],
+        scopes: &[
+            "sentin8:bus:produce",
+            "sentin8:bus:consume",
+            // The gate evaluator: a gated write asks Agent for a verdict with
+            // its own workload identity, so the workload must hold the
+            // machine-only gate scope or every gated resolve is refused 403.
+            "serv8:agent:internal:gate",
+            "serv8:agent:internal:resolve",
+        ],
     },
     M2mGrant {
         workload: "serv8:ticket-policy",

@@ -982,10 +982,7 @@ pub async fn resolve_ticket(
     // Ask the gate. An unreachable governance plane refuses, which is the
     // correct direction: a gated write must not proceed because it could not be
     // checked.
-    let verdict = gate(
-        &state,
-        env_id,
-        &a,
+    let verdict = gate(&state, env_id, &headers, &a,
         "resolve",
         "production",
         req.confidence_bp,
@@ -1377,10 +1374,60 @@ pub async fn apply_approval(
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// Rewrite a service base URL onto the tenant the request arrived on.
+///
+/// The configured base is the service's PLATFORM host
+/// (`https://serv8-catalog.ops.sys.<domain>`), which the TLS context middleware
+/// resolves to the SYSTEM environment - so the tenant declared in
+/// `x-sentin8-env-id` is OVERRIDDEN there and tenant data is invisible. The
+/// request itself arrived on a tenant host
+/// (`serv8-ticket.{env-slug}.{org-domain}`), whose labels are exactly the
+/// environment and organization the caller is operating in, so the SAME labels
+/// applied to the peer service's name give a host that carries the tenant.
+///
+/// A request with no tenant-shaped host (a platform caller) keeps the
+/// configured base: there is no tenant to address.
+fn tenant_service_base(configured: &str, peer_service: &str, request_host: &str) -> String {
+    // The peer's TENANT label is its own first hostname label
+    // (`catalog`, `ticket`, ...), not its service-type dashes form
+    // (`serv8-catalog`): the platform proxy resolves the dashes form to a
+    // different backend entirely.
+    let Some((scheme, rest)) = configured.split_once("://") else {
+        return configured.to_string();
+    };
+    let (authority, tail) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let _ = authority;
+
+    // `{service}.{env-slug}.{org-domain}` - at least one label before the env
+    // and two after it (org label + registrable domain).
+    let labels: Vec<&str> = request_host.split('.').collect();
+    if labels.len() < 4 {
+        return configured.to_string();
+    }
+    let tenant: Vec<&str> = labels[1..].to_vec();
+    // The peer service keeps ITS name (the first label of the configured
+    // authority) and takes the caller's tenant labels.
+    let peer_name = configured
+        .split_once("://")
+        .map(|(_, r)| r)
+        .and_then(|r| r.split('.').next())
+        .map(|l| {
+            l.strip_prefix("serv8-")
+                .or_else(|| l.strip_prefix("sentin8-"))
+                .unwrap_or(l)
+        })
+        .unwrap_or(peer_service);
+    format!("{scheme}://{}.{}", peer_name, tenant.join(".")) + tail
+}
+
+
 async fn resolve_commitment(
     state: &AppState,
     env_id: Uuid,
-    auth: &sentin8::auth::client::AuthContext,
+    _auth: &sentin8::auth::client::AuthContext,
     headers: &HeaderMap,
     item_id: Uuid,
     priority: u8,
@@ -1403,11 +1450,26 @@ async fn resolve_commitment(
     else {
         anyhow::bail!("no bearer to forward to the catalogue resolver");
     };
+    // Address the TENANT host of the catalogue, not its platform host.
+    //
+    // The platform host (`serv8-catalog.ops.sys.<domain>`) is a SYSTEM-env
+    // address: the service's TLS context middleware resolves the SNI to the
+    // system environment and overrides `x-sentin8-env-id` with it, so the
+    // resolver looked for selection rules in the SYSTEM env and found none -
+    // every ticket stayed unclassified. The tenant host
+    // (`serv8-catalog.{env}.{org}.{domain}`) carries the caller's environment,
+    // which is the definition plane the commitment lives on.
+    let request_host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let catalog_base = tenant_service_base(&state.catalog_url, "serv8-catalog", &request_host);
     let resp = state
         .m2m_http
         .post(format!(
             "{}/v1/resolve-commitment",
-            state.catalog_url.trim_end_matches('/')
+            catalog_base.trim_end_matches('/')
         ))
         .header(axum::http::header::AUTHORIZATION, bearer)
         .header("x-sentin8-env-id", env_id.to_string())
@@ -1432,6 +1494,7 @@ async fn resolve_commitment(
 async fn gate(
     state: &AppState,
     env_id: Uuid,
+    headers: &HeaderMap,
     auth: &sentin8::auth::client::AuthContext,
     action: &str,
     risk_class: &str,
@@ -1439,6 +1502,15 @@ async fn gate(
     record_id: Uuid,
     idempotency_key: &str,
 ) -> Result<GateVerdict, (StatusCode, String)> {
+    let agent_base = tenant_service_base(
+        &state.agent_url,
+        "serv8-agent",
+        headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+    );
+    tracing::debug!(base = %agent_base, "gate target");
     if state.agent_url.trim().is_empty() {
         // A missing governance endpoint refuses rather than allows: a gated
         // write must not proceed because it could not be checked.
@@ -1458,9 +1530,21 @@ async fn gate(
         .m2m_http
         .post(format!(
             "{}/v1/gate/evaluate",
-            state.agent_url.trim_end_matches('/')
+            // Same tenant rewrite as the catalogue resolve: the platform host
+            // pins the SYSTEM env and the gate would evaluate against it.
+            agent_base.trim_end_matches('/')
         ))
-        .bearer_auth(&auth.claims.jti)
+        // Forward the CALLER's bearer, exactly as the catalogue resolve does.
+        // `claims.jti` is a token IDENTIFIER, not a JWT: Auth rejected it with
+        // "invalid JWT format: expected 3 parts", the shield resolver fell back
+        // to empty live scopes, and every gated write was refused.
+        .header(
+            axum::http::header::AUTHORIZATION,
+            headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+        )
         .header("x-sentin8-env-id", env_id.to_string())
         .json(&body)
         .send()
