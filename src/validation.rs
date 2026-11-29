@@ -172,7 +172,7 @@ pub async fn put_workflow(
     let a =
         crate::auth::verify_cert_or_token(&state.workload_registry, &state.shell_config, &headers)
             .await?;
-    let env_id = crate::auth::require_env(&a)?;
+    let env_id = crate::auth::require_request_env(&headers, &a)?;
     crate::policy::require(
         &state.policy,
         &a,
@@ -192,7 +192,11 @@ pub async fn put_workflow(
     // evaluated is a 400 rather than a row that fails on the next form.
     let workflow = req.to_workflow()?;
 
-    let mut conn = state.pool.acquire().await.map_err(err_db)?;
+            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // `set_config(..., true)` - transaction-local - so on an autocommit pooled
+    // connection the context evaporates before the first statement and every
+    // write violates row-level security.
+    let mut conn = state.pool.begin().await.map_err(err_db)?;
     store::set_tenant_context(&mut conn, env_id, &a)
         .await
         .map_err(err_db)?;
@@ -218,6 +222,7 @@ pub async fn put_workflow(
     // caught now rather than on the first real submission.
     let _ = workflow.evaluate(&[]);
 
+    conn.commit().await.map_err(err_db)?;
     Ok(Json(WorkflowView {
         resource_kind,
         rules: req.rules,
@@ -269,7 +274,7 @@ pub async fn project(
     let a =
         crate::auth::verify_cert_or_token(&state.workload_registry, &state.shell_config, &headers)
             .await?;
-    let env_id = crate::auth::require_env(&a)?;
+    let env_id = crate::auth::require_request_env(&headers, &a)?;
     crate::policy::require(
         &state.policy,
         &a,
@@ -278,7 +283,11 @@ pub async fn project(
     )
     .await?;
 
-    let mut conn = state.pool.acquire().await.map_err(err_db)?;
+            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // `set_config(..., true)` - transaction-local - so on an autocommit pooled
+    // connection the context evaporates before the first statement and every
+    // write violates row-level security.
+    let mut conn = state.pool.begin().await.map_err(err_db)?;
     store::set_tenant_context(&mut conn, env_id, &a)
         .await
         .map_err(err_db)?;
@@ -334,6 +343,7 @@ pub async fn project(
         .collect();
     read_only.sort();
 
+    conn.commit().await.map_err(err_db)?;
     Ok(Json(Projection {
         required,
         hidden,
