@@ -87,6 +87,15 @@ const M2M_GRANTS: &[M2mGrant] = &[
             // machine-only gate scope or every gated resolve is refused 403.
             "serv8:agent:internal:gate",
             "serv8:agent:internal:resolve",
+            // The commitment resolver: intake and triage ask Catalogue which
+            // commitment a ticket belongs to, again as this workload. Without
+            // the read scope the resolve is refused 403 and every ticket stays
+            // unclassified - no clocks, no breach flags, no breach union.
+            "serv8:catalog:sla:read",
+            // The peer reads a ticket makes on the requester's behalf (the
+            // configuration item behind an incident, its blast radius).
+            "serv8:cmdb:ci:read",
+            "serv8:problem:known_error:read",
         ],
     },
     M2mGrant {

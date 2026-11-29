@@ -1443,18 +1443,21 @@ async fn resolve_commitment(
         "priority": priority,
         "item_id": item_id,
     });
-    // Forward the CALLER's bearer. The catalogue authorizes the resolve with
-    // `serv8:catalog:sla:read` against whoever asks, and the person triaging
-    // already holds the read entitlement - so the desk's own token is the right
-    // credential. Sending `claims.jti` (a token IDENTIFIER, not a JWT) presented
-    // a credential no issuer ever signed, and every resolve came back 403.
-    let Some(bearer) = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-    else {
-        anyhow::bail!("no bearer to forward to the catalogue resolver");
-    };
+    // NO bearer is forwarded. This call presents the `ticket` workload
+    // CERTIFICATE, so the catalogue authenticates `m2m-ticket` and resolves
+    // that workload's own live scopes.
+    //
+    // Forwarding the caller's bearer here was a two-sided defect. The shield's
+    // live resolver does not swap the principal: it looks up `userinfo` for the
+    // token it is handed and installs THOSE scopes on the certificate's
+    // subject. So a desk agent's token replaced `m2m-ticket`'s scopes with the
+    // agent's, the certificate's own entitlements were discarded, and the
+    // catalogue refused the resolver 403 - every triage left the ticket
+    // unclassified. Sending `claims.jti` (a token IDENTIFIER, not a JWT) was
+    // the earlier form of the same mistake: a credential no issuer ever signed.
+    //
+    // A machine-to-machine call carries exactly one credential, the workload
+    // certificate, and the grant for it lives in this service's `M2M_GRANTS`.
     // Address the TENANT host of the catalogue, not its platform host.
     //
     // The platform host (`serv8-catalog.ops.sys.<domain>`) is a SYSTEM-env
@@ -1476,7 +1479,6 @@ async fn resolve_commitment(
             "{}/v1/resolve-commitment",
             catalog_base.trim_end_matches('/')
         ))
-        .header(axum::http::header::AUTHORIZATION, bearer)
         .header("x-sentin8-env-id", env_id.to_string())
         .json(&body)
         .send()
@@ -1539,17 +1541,15 @@ async fn gate(
             // pins the SYSTEM env and the gate would evaluate against it.
             agent_base.trim_end_matches('/')
         ))
-        // Forward the CALLER's bearer, exactly as the catalogue resolve does.
-        // `claims.jti` is a token IDENTIFIER, not a JWT: Auth rejected it with
-        // "invalid JWT format: expected 3 parts", the shield resolver fell back
-        // to empty live scopes, and every gated write was refused.
-        .header(
-            axum::http::header::AUTHORIZATION,
-            headers
-                .get(axum::http::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default(),
-        )
+        // NO bearer is forwarded: this is a certificate call as `m2m-ticket`,
+        // and the gate grants that workload `serv8:agent:internal:gate`.
+        //
+        // Forwarding the caller's bearer broke the gate in the same way it
+        // broke the resolver: the shield resolves identity FOR THE TOKEN IT IS
+        // HANDED and installs those scopes on the certificate's subject. The
+        // desk agent's token replaced `m2m-ticket`'s scopes, `internal:gate`
+        // vanished, and every gated resolve answered 403 with an empty-scopes
+        // warning in the agent log.
         .header("x-sentin8-env-id", env_id.to_string())
         .json(&body)
         .send()
