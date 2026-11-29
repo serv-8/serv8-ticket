@@ -271,13 +271,25 @@ pub async fn insert_ticket(
     channel_detail: Option<&str>,
     external_id: Option<&str>,
 ) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar(
+    // The id is generated HERE, not by `RETURNING`.
+    //
+    // A `RETURNING` clause makes PostgreSQL apply the table's SELECT policy to
+    // the new row, and `tickets_select` admits only the requester
+    // (`requester_sub = sentin8_current_subject_id()`) or an env admin. Intake
+    // legitimately writes a ticket ON BEHALF of somebody who is not the caller -
+    // a portal customer raising their own ticket, an inbound email, a call the
+    // desk logs - so `RETURNING` refused every such insert with "new row
+    // violates row-level security policy for table tickets" even though the
+    // INSERT policy itself allowed it. Generating the id here keeps the write
+    // path inside the INSERT policy, which is the one that governs writes.
+    let id = Uuid::new_v4();
+    sqlx::query(
         r#"INSERT INTO ticket.tickets
-             (env_id, ticket_type, state, title, body, requester_sub,
+             (id, env_id, ticket_type, state, title, body, requester_sub,
               requester_address_id, channel, channel_detail, external_id)
-           VALUES ($1, $2, 'new', $3, $4, $5, $6, $7, $8, $9)
-           RETURNING id"#,
+           VALUES ($1, $2, $3, 'new', $4, $5, $6, $7, $8, $9, $10)"#,
     )
+    .bind(id)
     .bind(env_id)
     .bind(ticket_type)
     .bind(title)
@@ -287,8 +299,9 @@ pub async fn insert_ticket(
     .bind(channel)
     .bind(channel_detail)
     .bind(external_id)
-    .fetch_one(&mut *conn)
-    .await
+    .execute(&mut *conn)
+    .await?;
+    Ok(id)
 }
 
 /// Find a ticket already opened from one external message.

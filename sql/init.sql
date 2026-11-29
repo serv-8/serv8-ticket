@@ -300,9 +300,16 @@ BEGIN
     END LOOP;
 END $$;
 
--- Holder-scoped read: a requester sees their own tickets. Staff see all. This
--- narrows the SELECT policy for `tickets` beyond the environment scope; the
--- environment predicate remains the outer bound.
+-- Holder-scoped read: a requester sees their own tickets, and anyone working
+-- the queue sees the queue. This narrows the SELECT policy for `tickets`
+-- beyond the environment scope; the environment predicate remains the outer
+-- bound.
+--
+-- The desk branch is a SCOPE test on the caller's own token (the scopes ride
+-- `app.scopes`, set by `sentin8_set_tenant_context`), not an identity test: any
+-- holder of the incident-read scope is a person the environment admits to the
+-- queue. Without it the desk signed in, listed zero tickets, and the requester's
+-- own ticket was invisible to the agent whose job is to answer it.
 DROP POLICY IF EXISTS tickets_dml ON ticket.tickets;
 CREATE POLICY tickets_select ON ticket.tickets FOR SELECT
     USING (
@@ -311,6 +318,7 @@ CREATE POLICY tickets_select ON ticket.tickets FOR SELECT
         AND (
             requester_sub = sentin8_current_subject_id()
             OR sentin8_is_env_admin()
+            OR sentin8_has_scope('serv8:ticket:incident:read')
         )
     );
 CREATE POLICY tickets_insert ON ticket.tickets FOR INSERT
@@ -322,6 +330,7 @@ CREATE POLICY tickets_update ON ticket.tickets FOR UPDATE
         AND (
             requester_sub = sentin8_current_subject_id()
             OR sentin8_is_env_admin()
+            OR sentin8_has_scope('serv8:ticket:incident:read')
         )
     )
     WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
