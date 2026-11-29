@@ -1060,6 +1060,11 @@ pub async fn resolve_ticket(
     .await
     .map_err(err_db)?;
 
+    // Commit before returning: the write above is the whole point of the
+    // request, and an uncommitted transaction is rolled back when the
+    // connection returns to the pool.
+    conn.commit().await.map_err(err_db)?;
+
     Ok((
         StatusCode::OK,
         Json(serde_json::json!({ "resolved": true })),
