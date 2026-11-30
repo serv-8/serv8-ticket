@@ -63,7 +63,7 @@ impl sentin8::shield::admin::HasPolicyAdmin for AppState {
 }
 
 /// Standard database error mapping - never leaks SQL internals.
-fn err_db<E>(e: E) -> (StatusCode, String)
+pub(crate) fn err_db<E>(e: E) -> (StatusCode, String)
 where
     E: std::fmt::Display,
 {
