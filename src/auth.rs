@@ -166,14 +166,20 @@ pub fn require_request_env(
     headers: &HeaderMap,
     auth: &AuthContext,
 ) -> Result<uuid::Uuid, (StatusCode, String)> {
-    if let Some(env) = headers
+    // The platform tenancy contract first: a malformed target is a 400 naming
+    // the field, never a silent fallback to another tenant.
+    if let Some(raw) = headers
         .get(TARGET_ENV_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .and_then(|s| uuid::Uuid::parse_str(s).ok())
     {
-        return Ok(env);
+        return uuid::Uuid::parse_str(raw).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("invalid target_env_id: {e}"),
+            )
+        });
     }
     if let Some(env) = headers
         .get("x-sentin8-env-id")
@@ -413,6 +419,82 @@ mod tests {
         let refusal = require_env(&context(Some("production"))).unwrap_err();
         assert_eq!(refusal.0, StatusCode::FORBIDDEN);
         assert!(refusal.1.contains("not a UUID"), "{}", refusal.1);
+    }
+
+    // -----------------------------------------------------------------------
+    // The per-request tenancy contract
+    // -----------------------------------------------------------------------
+
+    fn headers_with(env: Option<&str>, target: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(e) = env {
+            headers.insert(
+                "x-sentin8-env-id",
+                HeaderValue::from_str(e).expect("a header value"),
+            );
+        }
+        if let Some(t) = target {
+            headers.insert(
+                TARGET_ENV_HEADER,
+                HeaderValue::from_str(t).expect("a header value"),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn the_target_env_contract_wins_over_the_tls_env_and_the_token() {
+        // The TLS env is derived from the Host mapping; the platform-plane
+        // host maps to the SYSTEM env. A service caller names the tenant it
+        // acts for on the contract header, and that value is the tenant.
+        let headers = headers_with(
+            Some("0b7c1e8e-0000-4000-8000-000000000002"),
+            Some("0b7c1e8e-0000-4000-8000-000000000001"),
+        );
+        let env = require_request_env(
+            &headers,
+            &context(Some("0b7c1e8e-0000-4000-8000-000000000003")),
+        )
+        .expect("the target env resolves");
+        assert_eq!(env.to_string(), "0b7c1e8e-0000-4000-8000-000000000001");
+    }
+
+    #[test]
+    fn the_tls_env_is_used_when_no_target_is_named() {
+        // A tenant-host request carries its env on the TLS header; with no
+        // target named (a browser, a CLI lane) that is still the tenant.
+        let headers = headers_with(Some("0b7c1e8e-0000-4000-8000-000000000002"), None);
+        let env = require_request_env(
+            &headers,
+            &context(Some("0b7c1e8e-0000-4000-8000-000000000003")),
+        )
+        .expect("the TLS env resolves");
+        assert_eq!(env.to_string(), "0b7c1e8e-0000-4000-8000-000000000002");
+    }
+
+    #[test]
+    fn the_token_env_is_the_last_source() {
+        let headers = headers_with(None, None);
+        let env = require_request_env(
+            &headers,
+            &context(Some("0b7c1e8e-0000-4000-8000-000000000003")),
+        )
+        .expect("the token env resolves");
+        assert_eq!(env.to_string(), "0b7c1e8e-0000-4000-8000-000000000003");
+    }
+
+    #[test]
+    fn a_malformed_target_is_a_400_not_a_silent_fallback() {
+        // A malformed target must never fall through to another tenant: the
+        // caller named one and was refused, not quietly served a different one.
+        let headers = headers_with(None, Some("production"));
+        let refusal = require_request_env(
+            &headers,
+            &context(Some("0b7c1e8e-0000-4000-8000-000000000003")),
+        )
+        .unwrap_err();
+        assert_eq!(refusal.0, StatusCode::BAD_REQUEST);
+        assert!(refusal.1.contains("invalid target_env_id"), "{}", refusal.1);
     }
 
     #[test]
