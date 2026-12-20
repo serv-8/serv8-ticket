@@ -139,7 +139,7 @@ pub async fn create_request_item(
     )
     .await?;
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -164,7 +164,7 @@ pub async fn create_request_item(
     // The contract comes from the catalogue, which owns it. Reading another
     // service's table would make the two schemas one schema, so the contract is
     // fetched over the catalogue's own endpoint.
-    let schema = fetch_contract(&state, &headers, req.catalogue_item_id).await?;
+    let schema = fetch_contract(&state, &headers, env_id, req.catalogue_item_id).await?;
     validate_params(&schema, &req.params)?;
 
     let row: (Uuid,) = sqlx::query_as(
@@ -263,7 +263,7 @@ pub async fn fulfil_request_item(
         }
     }
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -347,6 +347,7 @@ pub async fn fulfil_request_item(
 async fn fetch_contract(
     state: &AppState,
     headers: &HeaderMap,
+    env_id: Uuid,
     item_id: Uuid,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
     if state.catalog_url.is_empty() {
@@ -359,7 +360,13 @@ async fn fetch_contract(
         "{}/v1/items/{item_id}/workflow",
         state.catalog_url.trim_end_matches('/')
     );
-    let mut request = state.http.get(&url);
+    let mut request = state
+        .http
+        .get(&url)
+        // The platform tenancy contract: the catalogue resolves the tenant from
+        // the request, not its hostname. The configured base is the platform
+        // host, which the TLS context middleware maps to the SYSTEM env.
+        .header(crate::handlers::TARGET_ENV_HEADER, env_id.to_string());
     if let Some(auth) = headers.get(axum::http::header::AUTHORIZATION) {
         request = request.header(axum::http::header::AUTHORIZATION, auth);
     }
@@ -581,7 +588,7 @@ pub async fn create_link(
         ));
     }
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -663,7 +670,7 @@ pub async fn list_links(
     )
     .await?;
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -812,7 +819,7 @@ pub async fn reconcile_agent_in_flight(
     )
     .await?;
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -869,7 +876,7 @@ pub async fn get_in_flight(
     )
     .await?;
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
@@ -974,7 +981,7 @@ pub async fn deadline_freshness(
     )
     .await?;
 
-            // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
+    // A transaction is REQUIRED: `set_tenant_context` sets the RLS context with
     // `set_config(..., true)` - transaction-local - so on an autocommit pooled
     // connection the context evaporates before the first statement and every
     // write violates row-level security.
